@@ -1,0 +1,5 @@
+* text=auto
+
+# Lua scripts and shell scripts run inside Linux, where CRLF line endings break them.
+*.lua text eol=lf
+*.sh text eol=lf
