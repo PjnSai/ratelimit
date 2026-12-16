@@ -1,0 +1,66 @@
+# Every limit for ratelimit lives in this file.
+#
+# "defaults" is used when RATELIMIT_ENV=local. "production" can only change the
+# numbers of rules that already exist in defaults; anything it leaves out keeps
+# the default value. Both are checked at startup whichever one is in use.
+#
+# Unknown keys, unknown rule names and missing fail modes stop startup, so a
+# typo can't quietly switch a limit off.
+# Durations use Go syntax, for example 50ms, 10s, 15m or 1h.
+
+defaults:
+  # Each Redis call gives up after this long and the rule's fail mode applies.
+  # Kept short so a slow Redis can't hold requests up. At most 500ms.
+  redis_timeout: 50ms
+
+  # 1 means one proxy (NGINX) sits in front, so the client IP is the
+  # rightmost X-Forwarded-For entry. 0 means use the connection address.
+  trust_proxy_hops: 1
+
+  # Bigger request bodies are refused. Shortlink's largest body is a link
+  # create request, well under this. NGINX has the same cap.
+  max_body_bytes: 16384
+
+  server:
+    # Cut off clients that send headers or bodies too slowly (slowloris).
+    read_header_timeout: 5s
+    read_timeout: 10s
+    write_timeout: 10s
+    idle_timeout: 60s
+    # Time in-flight requests get to finish when an instance stops.
+    shutdown_timeout: 10s
+
+  # Token bucket: holds up to "burst" tokens and gains "rate" tokens every
+  # "per". Each request spends one.
+  # Sliding log and fixed window: at most "limit" requests every "per".
+  # fail: what happens when Redis can't be reached. "open" lets the request
+  # through, "closed" refuses it with 503.
+  rules:
+    # Exact count on a small limit, so password guessing gets 5 tries per
+    # 15 minutes. Closed so an outage can't be used to guess faster.
+    admin_login: {algorithm: sliding_log, limit: 5, per: 15m, fail: closed}
+
+    # Everything else under /api/v1/admin/. Open because admin sessions are
+    # still required and shortlink's own limiter keeps running.
+    admin: {algorithm: token_bucket, burst: 20, rate: 60, per: 1m, fail: open}
+
+    # POST /api/v1/links
+    create: {algorithm: token_bucket, burst: 10, rate: 60, per: 1h, fail: open}
+
+    # /api/v1/manage/*
+    manage: {algorithm: token_bucket, burst: 10, rate: 60, per: 1m, fail: open}
+
+    # GET and HEAD on a 7 character short code. The most generous rule,
+    # because people click links in bursts.
+    redirect: {algorithm: token_bucket, burst: 120, rate: 600, per: 1m, fail: open}
+
+    # Anything no other rule matches.
+    default: {algorithm: token_bucket, burst: 60, rate: 300, per: 1m, fail: open}
+
+production:
+  rules:
+    admin: {burst: 10, rate: 30}
+    create: {burst: 3, rate: 10}
+    manage: {burst: 5, rate: 20}
+    redirect: {burst: 60, rate: 120}
+    default: {burst: 30, rate: 120}
