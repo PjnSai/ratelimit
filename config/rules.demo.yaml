@@ -1,0 +1,23 @@
+# Tiny limits for tests, demos and the k6 runs: every rule allows 10 requests
+# a minute, so hitting a limit by hand takes seconds.
+# Same shape and checks as rules.yaml.
+
+defaults:
+  redis_timeout: 50ms
+  trust_proxy_hops: 1
+  max_body_bytes: 16384
+
+  server:
+    read_header_timeout: 5s
+    read_timeout: 10s
+    write_timeout: 10s
+    idle_timeout: 60s
+    shutdown_timeout: 10s
+
+  rules:
+    admin_login: {algorithm: sliding_log, limit: 10, per: 1m, fail: closed}
+    admin: {algorithm: token_bucket, burst: 10, rate: 10, per: 1m, fail: open}
+    create: {algorithm: token_bucket, burst: 10, rate: 10, per: 1m, fail: open}
+    manage: {algorithm: token_bucket, burst: 10, rate: 10, per: 1m, fail: open}
+    redirect: {algorithm: token_bucket, burst: 10, rate: 10, per: 1m, fail: open}
+    default: {algorithm: token_bucket, burst: 10, rate: 10, per: 1m, fail: open}

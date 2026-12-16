@@ -1,0 +1,39 @@
+name: ratelimit
+
+# Start with: docker compose --env-file ..\ratelimit.env up -d
+# Redis has no published port. Only the limiter instances (added later) reach
+# it, over the internal ratelimit network.
+
+services:
+  redis:
+    image: redis:8-alpine
+    command:
+      - redis-server
+      - --requirepass
+      - ${REDIS_PASSWORD:?set REDIS_PASSWORD in your env file}
+      # Counters only matter for one window, so nothing is written to disk.
+      - --save
+      - ""
+      - --appendonly
+      - "no"
+      # Every key has an expiry, so when memory is full Redis drops the keys
+      # closest to expiring instead of refusing writes.
+      - --maxmemory
+      - 64mb
+      - --maxmemory-policy
+      - volatile-ttl
+    environment:
+      # Lets the health check authenticate without the password on its command line.
+      REDISCLI_AUTH: ${REDIS_PASSWORD}
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - ratelimit
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+networks:
+  ratelimit:
