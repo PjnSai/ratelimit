@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"go.yaml.in/yaml/v3"
+
+	"github.com/PjnSai/ratelimit/limiter"
 )
 
 const (
@@ -29,7 +31,7 @@ const (
 	minPer             = time.Second
 	maxPer             = 24 * time.Hour
 	maxBurstFactor     = 10
-	maxSlidingLogLimit = 1000
+	maxSlidingLogLimit = limiter.MaxLogLimit
 	maxRedisTimeout    = 500 * time.Millisecond
 )
 
@@ -48,7 +50,7 @@ var (
 	ErrNotPositive      = errors.New("must be greater than zero")
 	ErrPerRange         = errors.New("per must be between 1s and 24h")
 	ErrBurstTooHigh     = errors.New("burst must not be more than rate x 10")
-	ErrLogLimitTooHigh  = errors.New("sliding_log limit must not be more than 1000")
+	ErrLogLimitTooHigh  = fmt.Errorf("sliding_log limit must not be more than %d", maxSlidingLogLimit)
 	ErrUnknownOverride  = errors.New("production override for a rule that isn't in defaults")
 	ErrRedisTimeout     = errors.New("redis_timeout must not be more than 500ms")
 	ErrTrustProxyHops   = errors.New("trust_proxy_hops must be 0 or 1")
