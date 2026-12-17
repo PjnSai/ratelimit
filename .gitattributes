@@ -3,3 +3,6 @@
 # Lua scripts and shell scripts run inside Linux, where CRLF line endings break them.
 *.lua text eol=lf
 *.sh text eol=lf
+
+# gofmt reports any Go file with CRLF line endings, so keep LF on Windows too.
+*.go text eol=lf
