@@ -11,6 +11,19 @@ import (
 	"github.com/PjnSai/ratelimit/internal/config"
 )
 
+var testSecret = strings.Repeat("ab", 32)
+
+func TestServeRefusesMissingSecret(t *testing.T) {
+	t.Setenv("RATELIMIT_ENV", config.EnvLocal)
+	t.Setenv("RULES_FILE", filepath.Join("..", "..", "config", "rules.yaml"))
+	t.Setenv("IDENTITY_SECRET", "")
+
+	err := run([]string{"serve"}, &bytes.Buffer{})
+	if err == nil || !strings.Contains(err.Error(), "IDENTITY_SECRET") {
+		t.Fatalf("error = %v, want an IDENTITY_SECRET error", err)
+	}
+}
+
 func TestRunNeedsACommand(t *testing.T) {
 	err := run(nil, &bytes.Buffer{})
 	if err == nil || !strings.Contains(err.Error(), "usage:") {
@@ -37,6 +50,7 @@ func TestServeLoadsShippedRules(t *testing.T) {
 		t.Run(env, func(t *testing.T) {
 			t.Setenv("RATELIMIT_ENV", env)
 			t.Setenv("RULES_FILE", filepath.Join("..", "..", "config", "rules.yaml"))
+			t.Setenv("IDENTITY_SECRET", testSecret)
 
 			var out bytes.Buffer
 			if err := run([]string{"serve"}, &out); err != nil {
@@ -44,6 +58,9 @@ func TestServeLoadsShippedRules(t *testing.T) {
 			}
 			if !strings.Contains(out.String(), `"msg":"config loaded"`) || !strings.Contains(out.String(), `"env":"`+env+`"`) {
 				t.Errorf("log = %s, want a config loaded line for %s", out.String(), env)
+			}
+			if strings.Contains(out.String(), testSecret) {
+				t.Errorf("log shows IDENTITY_SECRET: %s", out.String())
 			}
 		})
 	}
@@ -56,6 +73,7 @@ func TestServeRefusesBadRules(t *testing.T) {
 	}
 	t.Setenv("RATELIMIT_ENV", config.EnvLocal)
 	t.Setenv("RULES_FILE", path)
+	t.Setenv("IDENTITY_SECRET", testSecret)
 
 	err := run([]string{"serve"}, &bytes.Buffer{})
 	if !errors.Is(err, config.ErrBadYAML) {

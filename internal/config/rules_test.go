@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -345,5 +346,16 @@ func compareRules(t *testing.T, got, want map[string]Rule) {
 		if g != w {
 			t.Errorf("rule %s = %+v, want %+v", name, g, w)
 		}
+	}
+}
+
+func TestKnownRulesReturnsACopy(t *testing.T) {
+	got := KnownRules()
+	if !slices.Equal(got, knownRules) {
+		t.Fatalf("KnownRules() = %v, want %v", got, knownRules)
+	}
+	got[0] = "changed"
+	if knownRules[0] == "changed" {
+		t.Error("changing the returned slice changed the accepted rule names")
 	}
 }
