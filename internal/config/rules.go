@@ -22,7 +22,12 @@ const (
 	FailOpen   = "open"
 	FailClosed = "closed"
 
-	RuleDefault = "default"
+	RuleAdminLogin = "admin_login"
+	RuleAdmin      = "admin"
+	RuleCreate     = "create"
+	RuleManage     = "manage"
+	RuleRedirect   = "redirect"
+	RuleDefault    = "default"
 )
 
 // Bounds every rules file has to stay inside. They're safety rails rather
@@ -37,7 +42,12 @@ const (
 
 // knownRules are the rule names the proxy matches routes to. Any other name
 // is rejected, so a misspelt rule can't leave its route on the default.
-var knownRules = []string{"admin_login", "admin", "create", "manage", "redirect", RuleDefault}
+var knownRules = []string{RuleAdminLogin, RuleAdmin, RuleCreate, RuleManage, RuleRedirect, RuleDefault}
+
+// KnownRules returns a copy, so callers can't change which names are accepted.
+func KnownRules() []string {
+	return slices.Clone(knownRules)
+}
 
 var (
 	ErrBadYAML          = errors.New("invalid rules file")

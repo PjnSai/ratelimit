@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
+
+	"github.com/PjnSai/ratelimit/internal/identity"
 )
 
 const (
@@ -23,6 +25,9 @@ type Config struct {
 	Env       string
 	RulesFile string
 	Settings  Settings
+	// Hasher holds the IDENTITY_SECRET. The raw secret isn't kept anywhere
+	// else, so logging the config can't leak it.
+	Hasher *identity.Hasher
 }
 
 func Load() (Config, error) {
@@ -37,6 +42,12 @@ func load(getenv func(string) string) (Config, error) {
 	if cfg.Env != EnvLocal && cfg.Env != EnvProduction {
 		return Config{}, fmt.Errorf("%w, got %q", ErrBadEnv, cfg.Env)
 	}
+	hasher, err := identity.NewHasher(getenv("IDENTITY_SECRET"))
+	if err != nil {
+		return Config{}, fmt.Errorf("IDENTITY_SECRET %w", err)
+	}
+	cfg.Hasher = hasher
+
 	if cfg.RulesFile == "" {
 		cfg.RulesFile = DefaultRulesFile
 	}
