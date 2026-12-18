@@ -1,26 +1,33 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"os"
+	"os/signal"
+	"syscall"
 )
 
 const usage = `usage: ratelimit <command>
 
 commands:
-  serve    check the rules file and exit (the proxy isn't built yet)`
+serve    run the proxy and the admin endpoints until stopped`
 
 func main() {
-	if err := run(os.Args[1:], os.Stdout); err != nil {
+	// Ctrl+C, or SIGTERM from docker stop, starts a graceful shutdown.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	err := run(ctx, os.Args[1:], os.Stdout)
+	stop()
+	if err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
 		os.Exit(1)
 	}
 }
 
-func run(args []string, out io.Writer) error {
+func run(ctx context.Context, args []string, out io.Writer) error {
 	if len(args) == 0 {
 		return errors.New(usage)
 	}
@@ -32,7 +39,7 @@ func run(args []string, out io.Writer) error {
 		if len(args) > 1 {
 			return fmt.Errorf("serve takes no arguments\n\n%s", usage)
 		}
-		return serve(logger)
+		return serve(ctx, logger)
 	default:
 		return fmt.Errorf("unknown command %q\n\n%s", args[0], usage)
 	}
