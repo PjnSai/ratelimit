@@ -7,7 +7,6 @@ import (
 	"flag"
 	"fmt"
 	"log"
-	"net/netip"
 	"os"
 	"strings"
 	"sync"
@@ -15,17 +14,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/moby/moby/api/types/container"
-	"github.com/moby/moby/api/types/network"
 	"github.com/redis/go-redis/v9"
-	"github.com/testcontainers/testcontainers-go"
-	tcredis "github.com/testcontainers/testcontainers-go/modules/redis"
 
+	"github.com/PjnSai/ratelimit/internal/testredis"
 	"github.com/PjnSai/ratelimit/limiter"
 )
 
-// Pinned by digest, the same as docker-compose.yml (TestComposeUsesTheSameRedisImage).
-const redisImage = "redis:8-alpine@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2"
+// Pinned by digest in testredis, the same as docker-compose.yml
+// (TestComposeUsesTheSameRedisImage).
+const redisImage = testredis.Image
 
 // rdb is nil when the tests run with -short, and tests that need it skip.
 var rdb *redis.Client
@@ -42,47 +39,13 @@ func runTests(m *testing.M) int {
 	if testing.Short() {
 		return m.Run()
 	}
-	// Testcontainers' ryuk helper holds a Docker connection and is pinned only
-	// by tag. Without it, the deferred TerminateContainer does the clean-up;
-	// after an interrupted run, remove leftovers by hand (see HANDOFF).
-	if err := os.Setenv("TESTCONTAINERS_RYUK_DISABLED", "true"); err != nil {
-		log.Printf("turning off ryuk: %v", err)
-		return 1
-	}
-	// Password per run, and published on loopback only, so nothing else on
-	// the network can reach the test Redis while it runs.
-	password := rand.Text()
-	ctx := context.Background()
-	c, err := tcredis.Run(ctx, redisImage,
-		testcontainers.WithCmdArgs("--requirepass", password),
-		testcontainers.WithHostConfigModifier(func(hc *container.HostConfig) {
-			hc.PortBindings = network.PortMap{
-				network.MustParsePort("6379/tcp"): {{HostIP: netip.MustParseAddr("127.0.0.1")}},
-			}
-		}),
-	)
-	defer func() {
-		if err := testcontainers.TerminateContainer(c); err != nil {
-			log.Printf("stopping Redis: %v", err)
-		}
-	}()
+	c, stop, err := testredis.Start(context.Background())
 	if err != nil {
-		log.Printf("starting Redis (is Docker running?): %v", err)
+		log.Print(err)
 		return 1
 	}
-	uri, err := c.ConnectionString(ctx)
-	if err != nil {
-		log.Printf("Redis address: %v", err)
-		return 1
-	}
-	opt, err := redis.ParseURL(uri)
-	if err != nil {
-		log.Printf("Redis address: %v", err)
-		return 1
-	}
-	opt.Password = password
-	rdb = redis.NewClient(opt)
-	defer func() { _ = rdb.Close() }()
+	defer stop()
+	rdb = c
 	return m.Run()
 }
 

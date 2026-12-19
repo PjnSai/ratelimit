@@ -22,6 +22,8 @@ defaults:
     write_timeout: 10s
     idle_timeout: 60s
     shutdown_timeout: 10s
+    max_header_bytes: 8192
+  upstream: {dial_timeout: 2s, response_header_timeout: 8s}
   rules:
     admin_login: {algorithm: sliding_log, limit: 5, per: 15m, fail: closed}
     create: {algorithm: token_bucket, burst: 10, rate: 60, per: 1h, fail: open}
@@ -62,9 +64,14 @@ func TestParseLocal(t *testing.T) {
 		WriteTimeout:      10 * time.Second,
 		IdleTimeout:       60 * time.Second,
 		ShutdownTimeout:   10 * time.Second,
+		MaxHeaderBytes:    8192,
 	}
 	if s.Server != wantServer {
 		t.Errorf("Server = %+v, want %+v", s.Server, wantServer)
+	}
+	wantUpstream := Upstream{DialTimeout: 2 * time.Second, ResponseHeaderTimeout: 8 * time.Second}
+	if s.Upstream != wantUpstream {
+		t.Errorf("Upstream = %+v, want %+v", s.Upstream, wantUpstream)
 	}
 	wantRules := map[string]Rule{
 		"admin_login": {Algorithm: AlgSlidingLog, Limit: 5, Per: 15 * time.Minute, Fail: FailClosed},
@@ -144,6 +151,11 @@ func TestParseRejects(t *testing.T) {
 		{"zero body cap", "max_body_bytes: 16384", "max_body_bytes: 0", ErrNotPositive, "max_body_bytes"},
 		{"zero server timeout", "read_header_timeout: 5s", "read_header_timeout: 0s", ErrNotPositive, "server.read_header_timeout"},
 		{"missing server timeout", "    shutdown_timeout: 10s\n", "", ErrNotPositive, "server.shutdown_timeout"},
+		{"zero header cap", "max_header_bytes: 8192", "max_header_bytes: 0", ErrNotPositive, "server.max_header_bytes"},
+		{"no upstream section", "  upstream: {dial_timeout: 2s, response_header_timeout: 8s}\n", "", ErrNotPositive, "upstream.dial_timeout"},
+		{"zero dial timeout", "dial_timeout: 2s", "dial_timeout: 0s", ErrNotPositive, "upstream.dial_timeout"},
+		{"zero upstream response timeout", "response_header_timeout: 8s", "response_header_timeout: 0s", ErrNotPositive, "upstream.response_header_timeout"},
+		{"typo in upstream", "dial_timeout: 2s", "dail_timeout: 2s", ErrBadYAML, "dail_timeout"},
 
 		// per range
 		{"per missing", ", per: 15m", "", ErrPerRange, "rules.admin_login"},
@@ -157,6 +169,9 @@ func TestParseRejects(t *testing.T) {
 		{"redis timeout above 500ms", "redis_timeout: 50ms", "redis_timeout: 501ms", ErrRedisTimeout, "redis_timeout"},
 		{"two trusted hops", "trust_proxy_hops: 1", "trust_proxy_hops: 2", ErrTrustProxyHops, "trust_proxy_hops"},
 		{"negative trusted hops", "trust_proxy_hops: 1", "trust_proxy_hops: -1", ErrTrustProxyHops, "trust_proxy_hops"},
+		{"header cap above 64KB", "max_header_bytes: 8192", "max_header_bytes: 65537", ErrHeadersTooBig, "server.max_header_bytes"},
+		{"upstream wait as long as the write timeout", "response_header_timeout: 8s", "response_header_timeout: 10s", ErrUpstreamTimeout, "upstream.response_header_timeout"},
+		{"upstream wait longer than the write timeout", "response_header_timeout: 8s", "response_header_timeout: 1m", ErrUpstreamTimeout, "upstream.response_header_timeout"},
 
 		// Production overrides, checked even when loading local
 		{"override for a rule that doesn't exist", "create: {burst: 3, rate: 10}", "create: {burst: 3, rate: 10}\n    redirect: {burst: 5}", ErrUnknownOverride, "production.rules.redirect"},
@@ -211,6 +226,8 @@ func TestParseAcceptsBoundaryValues(t *testing.T) {
 		{"sliding log limit of exactly 1000", "limit: 5", "limit: 1000"},
 		{"redis timeout of exactly 500ms", "redis_timeout: 50ms", "redis_timeout: 500ms"},
 		{"no trusted hops", "trust_proxy_hops: 1", "trust_proxy_hops: 0"},
+		{"header cap of exactly 64KB", "max_header_bytes: 8192", "max_header_bytes: 65536"},
+		{"upstream wait just under the write timeout", "response_header_timeout: 8s", "response_header_timeout: 9999ms"},
 		{"empty override", "create: {burst: 3, rate: 10}", "create: {}"},
 		{"no production section", "production:\n  rules:\n    create: {burst: 3, rate: 10}\n", ""},
 	}
@@ -293,8 +310,11 @@ func TestShippedRulesMatchSpec(t *testing.T) {
 				t.Errorf("redis_timeout %v, trust_proxy_hops %d, max_body_bytes %d; want 50ms, 1, 16384",
 					s.RedisTimeout, s.TrustProxyHops, s.MaxBodyBytes)
 			}
-			if s.Server.ShutdownTimeout != 10*time.Second {
-				t.Errorf("shutdown_timeout = %v, want 10s", s.Server.ShutdownTimeout)
+			if s.Server.ShutdownTimeout != 10*time.Second || s.Server.MaxHeaderBytes != 8192 {
+				t.Errorf("shutdown_timeout %v, max_header_bytes %d; want 10s, 8192", s.Server.ShutdownTimeout, s.Server.MaxHeaderBytes)
+			}
+			if s.Upstream.DialTimeout != 2*time.Second || s.Upstream.ResponseHeaderTimeout != 8*time.Second {
+				t.Errorf("upstream = %+v, want dial 2s and response header 8s", s.Upstream)
 			}
 		})
 	}

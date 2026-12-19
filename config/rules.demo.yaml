@@ -13,6 +13,11 @@ defaults:
     write_timeout: 10s
     idle_timeout: 60s
     shutdown_timeout: 10s
+    max_header_bytes: 8192
+
+  upstream:
+    dial_timeout: 2s
+    response_header_timeout: 8s
 
   rules:
     admin_login: {algorithm: sliding_log, limit: 10, per: 1m, fail: closed}

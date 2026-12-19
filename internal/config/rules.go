@@ -38,6 +38,7 @@ const (
 	maxBurstFactor     = 10
 	maxSlidingLogLimit = limiter.MaxLogLimit
 	maxRedisTimeout    = 500 * time.Millisecond
+	maxHeaderBytes     = 64 << 10
 )
 
 // knownRules are the rule names the proxy matches routes to. Any other name
@@ -64,6 +65,8 @@ var (
 	ErrUnknownOverride  = errors.New("production override for a rule that isn't in defaults")
 	ErrRedisTimeout     = errors.New("redis_timeout must not be more than 500ms")
 	ErrTrustProxyHops   = errors.New("trust_proxy_hops must be 0 or 1")
+	ErrHeadersTooBig    = fmt.Errorf("max_header_bytes must not be more than %d", maxHeaderBytes)
+	ErrUpstreamTimeout  = errors.New("response_header_timeout must be shorter than server.write_timeout")
 )
 
 type Settings struct {
@@ -71,6 +74,7 @@ type Settings struct {
 	TrustProxyHops int             `yaml:"trust_proxy_hops"`
 	MaxBodyBytes   int64           `yaml:"max_body_bytes"`
 	Server         Server          `yaml:"server"`
+	Upstream       Upstream        `yaml:"upstream"`
 	Rules          map[string]Rule `yaml:"rules"`
 }
 
@@ -80,6 +84,15 @@ type Server struct {
 	WriteTimeout      time.Duration `yaml:"write_timeout"`
 	IdleTimeout       time.Duration `yaml:"idle_timeout"`
 	ShutdownTimeout   time.Duration `yaml:"shutdown_timeout"`
+	MaxHeaderBytes    int           `yaml:"max_header_bytes"`
+}
+
+// Upstream bounds how long shortlink gets. The response header timeout has to
+// be shorter than the server's write timeout, so a slow shortlink gets a 504
+// instead of a dropped connection.
+type Upstream struct {
+	DialTimeout           time.Duration `yaml:"dial_timeout"`
+	ResponseHeaderTimeout time.Duration `yaml:"response_header_timeout"`
 }
 
 // Rule is one limit. Token bucket uses Burst, Rate and Per (Rate tokens are
@@ -180,6 +193,12 @@ func (s Settings) validate() error {
 	if s.MaxBodyBytes <= 0 {
 		add("max_body_bytes", ErrNotPositive)
 	}
+	switch {
+	case s.Server.MaxHeaderBytes <= 0:
+		add("server.max_header_bytes", ErrNotPositive)
+	case s.Server.MaxHeaderBytes > maxHeaderBytes:
+		add("server.max_header_bytes", ErrHeadersTooBig)
+	}
 
 	timeouts := []struct {
 		name string
@@ -190,11 +209,16 @@ func (s Settings) validate() error {
 		{"server.write_timeout", s.Server.WriteTimeout},
 		{"server.idle_timeout", s.Server.IdleTimeout},
 		{"server.shutdown_timeout", s.Server.ShutdownTimeout},
+		{"upstream.dial_timeout", s.Upstream.DialTimeout},
+		{"upstream.response_header_timeout", s.Upstream.ResponseHeaderTimeout},
 	}
 	for _, t := range timeouts {
 		if t.d <= 0 {
 			add(t.name, ErrNotPositive)
 		}
+	}
+	if s.Upstream.ResponseHeaderTimeout > 0 && s.Upstream.ResponseHeaderTimeout >= s.Server.WriteTimeout {
+		add("upstream.response_header_timeout", ErrUpstreamTimeout)
 	}
 
 	if _, ok := s.Rules[RuleDefault]; !ok {
