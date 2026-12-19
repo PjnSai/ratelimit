@@ -6,3 +6,9 @@
 
 # gofmt reports any Go file with CRLF line endings, so keep LF on Windows too.
 *.go text eol=lf
+
+# Config files are read inside Linux containers and by tests that match exact lines.
+*.yaml text eol=lf
+*.yml text eol=lf
+*.conf text eol=lf
+Dockerfile text eol=lf
