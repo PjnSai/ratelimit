@@ -56,7 +56,13 @@ func loadAddresses(getenv func(string) string) (Addresses, error) {
 		Redis:  get("REDIS_ADDR"),
 	}
 	rawUpstream := get("UPSTREAM_URL")
-	password := get("REDIS_PASSWORD")
+	password, err := secret(getenv, "REDIS_PASSWORD")
+	switch {
+	case err != nil:
+		errs = append(errs, err)
+	case password == "":
+		errs = append(errs, fmt.Errorf("REDIS_PASSWORD %w", ErrMissingSetting))
+	}
 	if len(errs) > 0 {
 		return Addresses{}, errors.Join(errs...)
 	}
@@ -89,7 +95,8 @@ func loadAddresses(getenv func(string) string) (Addresses, error) {
 	return a, nil
 }
 
-// RedisOptions are the go-redis settings for REDIS_ADDR and REDIS_PASSWORD.
+// RedisOptions are the go-redis settings for REDIS_ADDR and REDIS_PASSWORD
+// (or REDIS_PASSWORD_FILE).
 func (a Addresses) RedisOptions() *redis.Options {
 	return &redis.Options{
 		Addr:     a.Redis,
