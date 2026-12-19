@@ -230,10 +230,11 @@ func (h *Handler) forward(w http.ResponseWriter, r *http.Request, f forward) {
 	h.proxy.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), forwardKey{}, f)))
 }
 
-// rewrite sends the request to shortlink. Rewrite has already dropped the
-// client's X-Forwarded-For, -Host and -Proto. Forwarded and X-Real-IP can
-// also claim a client address, so they go too, and shortlink only sees the
-// address worked out here.
+// rewrite sends the request to shortlink. Before it runs, ReverseProxy has
+// already dropped the client's Forwarded and X-Forwarded-* headers. X-Real-IP
+// can also claim a client address, so it goes too, and Forwarded is deleted
+// again in case that default ever changes. Shortlink only sees the address
+// worked out here.
 func rewrite(pr *httputil.ProxyRequest, upstream *url.URL) {
 	pr.SetURL(upstream)
 	pr.Out.Header.Del("Forwarded")
