@@ -1,39 +1,87 @@
 name: ratelimit
 
-# Start with: docker compose --env-file ..\ratelimit.env up -d
-# Redis has no published port. Only the limiter instances (added later) reach
-# it, over the internal ratelimit network.
+# One-time setup: docker network create --internal edge
+# Start with: docker compose --env-file ..\ratelimit.env up -d --build
+# Secrets live in ..\secrets (outside the repo, locked to one account) and
+# reach the containers as read-only files under /run/secrets, so docker
+# inspect never shows them (ADR-24, ADR-31, ADR-36).
 
 services:
   redis:
     image: redis:8-alpine@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2
-    command:
-      - redis-server
-      - --requirepass
-      - ${REDIS_PASSWORD:?set REDIS_PASSWORD in your env file}
-      # Counters only matter for one window, so nothing is written to disk.
-      - --save
-      - ""
-      - --appendonly
-      - "no"
-      # Every key has an expiry, so when memory is full Redis drops the keys
-      # closest to expiring instead of refusing writes.
-      - --maxmemory
-      - 64mb
-      - --maxmemory-policy
-      - volatile-ttl
-    environment:
-      # Lets the health check authenticate without the password on its command line.
-      REDISCLI_AUTH: ${REDIS_PASSWORD}
+    user: redis
+    entrypoint: ["sh", "/usr/local/bin/start-redis.sh"]
+    volumes:
+      - ./deploy/redis/start.sh:/usr/local/bin/start-redis.sh:ro
+    secrets:
+      - redis_password
+    # The written config holds the password, so it stays in memory.
+    tmpfs:
+      - /tmp:size=1m
+    read_only: true
+    cap_drop: [ALL]
     security_opt:
       - no-new-privileges:true
     networks:
       - ratelimit
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$(cat /run/secrets/redis_password)\" redis-cli ping | grep -q PONG"]
       interval: 5s
       timeout: 3s
       retries: 10
 
+  ratelimit-1:
+    build: .
+    image: ratelimit:local
+    environment:
+      RATELIMIT_ENV: ${RATELIMIT_ENV:?set RATELIMIT_ENV in your env file}
+      RULES_FILE: config/rules.yaml
+      # Fixed by this file's layout, so not in the env file (ADR-33).
+      LISTEN_ADDR: ":8080"
+      ADMIN_ADDR: ":9090"
+      REDIS_ADDR: redis:6379
+      UPSTREAM_URL: http://whoami:80
+      IDENTITY_SECRET_FILE: /run/secrets/identity_secret
+      REDIS_PASSWORD_FILE: /run/secrets/redis_password
+    secrets:
+      - identity_secret
+      - redis_password
+    depends_on:
+      redis:
+        condition: service_healthy
+      whoami:
+        condition: service_started
+    # 8540 goes to NGINX in iteration 4b; until then it reaches this instance
+    # directly, so requests need their own X-Forwarded-For (trust_proxy_hops 1).
+    ports:
+      - "127.0.0.1:8540:8080"
+      - "127.0.0.1:9541:9090"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    # Longer than shutdown_timeout (10s) so in-flight requests can finish.
+    stop_grace_period: 15s
+    networks:
+      - ratelimit
+      - edge
+
+  # Stands in for shortlink until it joins the edge network.
+  whoami:
+    image: traefik/whoami:v1.11.0@sha256:200689790a0a0ea48ca45992e0450bc26ccab5307375b41c84dfc4f2475937ab
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - edge
+
+secrets:
+  identity_secret:
+    file: ../secrets/identity_secret
+  redis_password:
+    file: ../secrets/redis_password
+
 networks:
   ratelimit:
+  edge:
+    external: true
