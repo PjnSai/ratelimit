@@ -1,0 +1,10 @@
+# Allow-list: only what the build needs goes into the build context,
+# so local notes and env files can never end up in an image.
+*
+!go.mod
+!go.sum
+!cmd/
+!internal/
+!limiter/
+!config/
+**/*_test.go
