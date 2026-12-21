@@ -14,7 +14,8 @@ import (
 const usage = `usage: ratelimit <command>
 
 commands:
-serve    run the proxy and the admin endpoints until stopped`
+serve    run the proxy and the admin endpoints until stopped
+inspect  show one client's state for a rule: --rule <name> --ip <address>`
 
 func main() {
 	// Ctrl+C, or SIGTERM from docker stop, starts a graceful shutdown.
@@ -40,6 +41,8 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 			return fmt.Errorf("serve takes no arguments\n\n%s", usage)
 		}
 		return serve(ctx, logger)
+	case "inspect":
+		return inspect(ctx, args[1:], out)
 	default:
 		return fmt.Errorf("unknown command %q\n\n%s", args[0], usage)
 	}

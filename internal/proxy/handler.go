@@ -168,7 +168,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	ctx, cancel := context.WithTimeout(r.Context(), h.redisTimeout)
 	start := time.Now()
-	d, err := rl.lim.Allow(ctx, "rl:"+rl.name+":"+id)
+	d, err := rl.lim.Allow(ctx, Key(rl.name, id))
 	cancel()
 	h.metrics.checkDuration.WithLabelValues(rl.name).Observe(time.Since(start).Seconds())
 	if err != nil && r.Context().Err() == nil {
