@@ -42,7 +42,11 @@ func load(getenv func(string) string) (Config, error) {
 	if cfg.Env != EnvLocal && cfg.Env != EnvProduction {
 		return Config{}, fmt.Errorf("%w, got %q", ErrBadEnv, cfg.Env)
 	}
-	hasher, err := identity.NewHasher(getenv("IDENTITY_SECRET"))
+	idSecret, err := secret(getenv, "IDENTITY_SECRET")
+	if err != nil {
+		return Config{}, err
+	}
+	hasher, err := identity.NewHasher(idSecret)
 	if err != nil {
 		return Config{}, fmt.Errorf("IDENTITY_SECRET %w", err)
 	}
