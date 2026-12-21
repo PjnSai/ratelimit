@@ -3,7 +3,7 @@ module github.com/PjnSai/ratelimit
 go 1.27.5
 
 require (
-	github.com/moby/moby/api v1.56.1
+	github.com/moby/moby/api v1.57.1
 	github.com/prometheus/client_golang v1.25.0
 	github.com/redis/go-redis/v9 v9.24.1
 	github.com/testcontainers/testcontainers-go v0.45.0
