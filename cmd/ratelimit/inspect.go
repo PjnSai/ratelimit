@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"flag"
@@ -75,11 +76,13 @@ func inspect(ctx context.Context, args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	printState(out, *ruleName, rule, st)
-	return nil
+	var report bytes.Buffer
+	printState(&report, *ruleName, rule, st)
+	_, err = report.WriteTo(out)
+	return err
 }
 
-func printState(w io.Writer, asked string, r config.Rule, st proxy.State) {
+func printState(w *bytes.Buffer, asked string, r config.Rule, st proxy.State) {
 	if asked != st.Rule {
 		fmt.Fprintf(w, "%s isn't in the rules file, so its requests count under %s.\n", asked, st.Rule)
 	}
