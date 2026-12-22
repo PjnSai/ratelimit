@@ -28,7 +28,7 @@ services:
 
   # Two visitors with their own addresses. The NGINX image has curl, and its
   # locked-down settings carry over.
-  client-1: &client
+  client-1:
     extends:
       file: docker-compose.yml
       service: nginx
@@ -37,7 +37,17 @@ services:
     ports: !reset []
     volumes: !reset []
     depends_on: !reset {}
-  client-2: *client
+
+  # Written out because older Compose versions ignore !reset in a YAML alias.
+  client-2:
+    extends:
+      file: docker-compose.yml
+      service: nginx
+    entrypoint: ["tail", "-f", "/dev/null"]
+    stop_signal: SIGKILL
+    ports: !reset []
+    volumes: !reset []
+    depends_on: !reset {}
 
 secrets:
   identity_secret:
