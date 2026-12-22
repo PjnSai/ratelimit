@@ -36,6 +36,19 @@ jobs:
       - name: Check for known vulnerabilities
         run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 
+  stack:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "1.27.5"
+
+      - name: Test a copy of the running stack
+        run: go test -tags stack -count=1 -v ./deploy/stack
+
   secrets:
     runs-on: ubuntu-latest
     steps:
