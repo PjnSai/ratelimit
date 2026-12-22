@@ -37,8 +37,8 @@ defaults:
   # within response_header_timeout: 504. That one must be shorter than
   # write_timeout so the client gets the 504 instead of a dropped connection.
   upstream:
-    dial_timeout: 2s
-    response_header_timeout: 8s
+    dial_timeout: 1s
+    response_header_timeout: 4s
 
   # Token bucket: holds up to "burst" tokens and gains "rate" tokens every
   # "per". Each request spends one.
