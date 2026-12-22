@@ -6,6 +6,46 @@ name: ratelimit
 # reach the containers as read-only files under /run/secrets, so docker
 # inspect never shows them (ADR-24, ADR-31, ADR-36).
 
+# Both limiter instances run with these settings.
+x-limiter: &limiter
+  image: ratelimit:local
+  environment:
+    RATELIMIT_ENV: ${RATELIMIT_ENV:?set RATELIMIT_ENV in your env file}
+    RULES_FILE: config/rules.yaml
+    # Fixed by this file's layout, so not in the env file (ADR-33).
+    LISTEN_ADDR: ":8080"
+    ADMIN_ADDR: ":9090"
+    REDIS_ADDR: redis:6379
+    UPSTREAM_URL: http://whoami:80
+    IDENTITY_SECRET_FILE: /run/secrets/identity_secret
+    REDIS_PASSWORD_FILE: /run/secrets/redis_password
+  secrets:
+    - identity_secret
+    - redis_password
+  depends_on:
+    redis:
+      condition: service_healthy
+    whoami:
+      condition: service_started
+  healthcheck:
+    test: ["CMD", "/app/ratelimit", "health"]
+    interval: 10s
+    timeout: 3s
+    retries: 3
+    # Checked every second while starting, so NGINX isn't kept waiting.
+    start_period: 10s
+    start_interval: 1s
+  read_only: true
+  cap_drop: [ALL]
+  security_opt:
+    - no-new-privileges:true
+  # Longer than shutdown_timeout (10s) so in-flight requests can finish.
+  stop_grace_period: 15s
+  networks:
+    - ratelimit
+    - redis
+    - edge
+
 services:
   redis:
     image: redis:8-alpine@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2
@@ -23,53 +63,71 @@ services:
     security_opt:
       - no-new-privileges:true
     networks:
-      - ratelimit
+      - redis
     healthcheck:
       test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$(cat /run/secrets/redis_password)\" redis-cli ping | grep -q PONG"]
       interval: 5s
       timeout: 3s
       retries: 10
 
+  # Only the admin ports are published. Visitors come in through NGINX.
   ratelimit-1:
+    <<: *limiter
     build: .
-    image: ratelimit:local
-    environment:
-      RATELIMIT_ENV: ${RATELIMIT_ENV:?set RATELIMIT_ENV in your env file}
-      RULES_FILE: config/rules.yaml
-      # Fixed by this file's layout, so not in the env file (ADR-33).
-      LISTEN_ADDR: ":8080"
-      ADMIN_ADDR: ":9090"
-      REDIS_ADDR: redis:6379
-      UPSTREAM_URL: http://whoami:80
-      IDENTITY_SECRET_FILE: /run/secrets/identity_secret
-      REDIS_PASSWORD_FILE: /run/secrets/redis_password
-    secrets:
-      - identity_secret
-      - redis_password
+    ports:
+      - "127.0.0.1:9541:9090"
+
+  # Uses the image ratelimit-1 builds, so it's never looked for online.
+  ratelimit-2:
+    <<: *limiter
+    pull_policy: never
+    ports:
+      - "127.0.0.1:9542:9090"
+
+  nginx:
+    image: nginx:1.30.9-alpine@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce
+    # The image's nginx user. Set here because the image starts as root.
+    user: "101:101"
+    # Skips the image's startup scripts, which edit files under /etc/nginx.
+    entrypoint: ["nginx", "-e", "stderr", "-g", "daemon off;"]
+    volumes:
+      - ./deploy/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      # off or refused (see .env.example). There's a file for each, and any
+      # other value stops NGINX starting because its file doesn't exist.
+      - type: bind
+        source: ./deploy/nginx/log-ip-${NGINX_LOG_IP:-off}.conf
+        target: /etc/nginx/log-ip.conf
+        read_only: true
+        bind:
+          create_host_path: false
     depends_on:
-      redis:
+      ratelimit-1:
         condition: service_healthy
-      whoami:
-        condition: service_started
-    # 8540 goes to NGINX in iteration 4b; until then it reaches this instance
-    # directly, so requests need their own X-Forwarded-For (trust_proxy_hops 1).
+      ratelimit-2:
+        condition: service_healthy
     ports:
       - "127.0.0.1:8540:8080"
-      - "127.0.0.1:9541:9090"
+    tmpfs:
+      - /tmp:size=1m
     read_only: true
     cap_drop: [ALL]
     security_opt:
       - no-new-privileges:true
-    # Longer than shutdown_timeout (10s) so in-flight requests can finish.
+    # Longer than proxy_read_timeout (6s).
     stop_grace_period: 15s
+    logging:
+      driver: json-file
+      options:
+        max-size: 5m
+        max-file: "2"
     networks:
       - ratelimit
-      - edge
 
   # Stands in for shortlink until it joins the edge network.
   whoami:
     image: traefik/whoami:v1.12.0@sha256:c4717a8d1f0134a7444e24f881160e033991f23027c6c5a9a3f8fd22e70d1d44
     read_only: true
+    cap_drop: [ALL]
     security_opt:
       - no-new-privileges:true
     networks:
@@ -82,6 +140,10 @@ secrets:
     file: ../secrets/redis_password
 
 networks:
+  # NGINX and the limiters.
   ratelimit:
+  # Redis and the limiters only, so NGINX can't reach Redis (ADR-39).
+  redis:
+    internal: true
   edge:
     external: true

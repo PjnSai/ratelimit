@@ -196,3 +196,21 @@ func TestRedisOptions(t *testing.T) {
 		t.Error("ContextTimeoutEnabled is off, so redis_timeout wouldn't apply to network reads")
 	}
 }
+
+func TestLoadListenAddresses(t *testing.T) {
+	listen, admin, err := loadListenAddresses(fakeEnv(map[string]string{"LISTEN_ADDR": ":8080", "ADMIN_ADDR": "127.0.0.1:9090"}))
+	if err != nil || listen != ":8080" || admin != "127.0.0.1:9090" {
+		t.Errorf("got %q, %q, %v without the other settings", listen, admin, err)
+	}
+}
+
+func TestLoadListenAddressesRefusesBadValues(t *testing.T) {
+	for _, name := range []string{"LISTEN_ADDR", "ADMIN_ADDR"} {
+		for v, want := range map[string]error{"": ErrMissingSetting, "8080": ErrBadAddress, ":0": ErrBadAddress} {
+			_, _, err := loadListenAddresses(addrEnvWith(map[string]string{name: v}))
+			if !errors.Is(err, want) || !strings.Contains(err.Error(), name) {
+				t.Errorf("%s=%q: error = %v, want %v", name, v, err, want)
+			}
+		}
+	}
+}

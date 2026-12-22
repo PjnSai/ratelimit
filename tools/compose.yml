@@ -1,0 +1,72 @@
+# Tools CI runs from Docker images. They're listed here so that Dependabot
+# keeps them up to date.
+name: ratelimit-tools
+
+services:
+  # docker compose -f tools/compose.yml run --rm golangci-lint
+  golangci-lint:
+    image: golangci/golangci-lint:v2.16.0-alpine@sha256:6f57a3cf4ec1cfcfc6d7f17eaf42b139372d760baa4b4ef11323d72d0be28ad5
+    command: ["golangci-lint", "run", "./..."]
+    working_dir: /src
+    environment:
+      CGO_ENABLED: "0"
+      GOFLAGS: -buildvcs=false
+    volumes:
+      - ..:/src:ro
+      - lint-cache:/root/.cache
+      - go-modules:/go/pkg
+    tmpfs:
+      - /tmp
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+
+  # Looks for secrets in every commit.
+  gitleaks:
+    image: zricethezav/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
+    command: ["git", "--redact", "--verbose", "--no-banner", "--no-color"]
+    working_dir: /src
+    volumes:
+      - ..:/src:ro
+    tmpfs:
+      - /tmp
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+
+  # Lists what's in our image (the SBOM).
+  syft:
+    image: anchore/syft:v1.57.2@sha256:e97e20b6e6d1699c60296b66ab337941724f9bd06ac279d893eda89601fc4b2a
+    command: ["docker-archive:/scan/ratelimit.tar", "--source-name", "ratelimit", "-o", "spdx-json"]
+    environment:
+      SYFT_CHECK_FOR_APP_UPDATE: "false"
+    volumes:
+      - ${RUNNER_TEMP:-.}/scan:/scan:ro
+    tmpfs:
+      - /tmp
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+
+  trivy:
+    image: aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
+    volumes:
+      # Our image, saved to a file, so the scanner needs no access to Docker.
+      - ${RUNNER_TEMP:-.}/scan:/scan:ro
+      - ../.trivyignore.yaml:/trivyignore.yaml:ro
+      # Keeps the vulnerability database between scans in one run.
+      - trivy-cache:/root/.cache
+    tmpfs:
+      - /tmp
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  lint-cache:
+  go-modules:
+  trivy-cache:

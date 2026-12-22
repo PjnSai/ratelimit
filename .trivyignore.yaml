@@ -1,0 +1,15 @@
+# Findings the image scan lets through for now. Each one needs a statement
+# saying why and an expired_at date, after which it blocks again.
+#
+# These three are in busybox, in the NGINX and Redis images. Alpine has fixed
+# them, but neither official image had been rebuilt by 2026-12-22.
+vulnerabilities:
+  - id: CVE-2026-124747
+    statement: Only in wget's FTP resume, which nothing here uses
+    expired_at: 2027-01-05
+  - id: CVE-2026-140044
+    statement: Only in busybox's own web server, which nothing here runs
+    expired_at: 2027-01-05
+  - id: CVE-2026-38754
+    statement: In the shell. NGINX never starts one, and Redis only uses it for our own scripts
+    expired_at: 2027-01-05

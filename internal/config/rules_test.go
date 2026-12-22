@@ -313,8 +313,8 @@ func TestShippedRulesMatchSpec(t *testing.T) {
 			if s.Server.ShutdownTimeout != 10*time.Second || s.Server.MaxHeaderBytes != 8192 {
 				t.Errorf("shutdown_timeout %v, max_header_bytes %d; want 10s, 8192", s.Server.ShutdownTimeout, s.Server.MaxHeaderBytes)
 			}
-			if s.Upstream.DialTimeout != 2*time.Second || s.Upstream.ResponseHeaderTimeout != 8*time.Second {
-				t.Errorf("upstream = %+v, want dial 2s and response header 8s", s.Upstream)
+			if s.Upstream.DialTimeout != time.Second || s.Upstream.ResponseHeaderTimeout != 4*time.Second {
+				t.Errorf("upstream = %+v, want dial 1s and response header 4s", s.Upstream)
 			}
 		})
 	}

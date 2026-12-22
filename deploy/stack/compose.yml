@@ -1,0 +1,60 @@
+# Added on top of docker-compose.yml by the stack tests, which run it as a
+# separate project. Everything not listed here is the same as the real stack.
+# STACK_DIR is a temporary folder the tests fill with new secrets.
+
+services:
+  ratelimit-1:
+    image: ratelimit:stack-test
+    ports: !override
+      - "127.0.0.1::9090"
+
+  ratelimit-2:
+    image: ratelimit:stack-test
+    ports: !override
+      - "127.0.0.1::9090"
+
+  nginx:
+    ports: !override
+      - "127.0.0.1::8080"
+
+  # The same NGINX, but it adds to X-Forwarded-For instead of replacing it.
+  nginx-append:
+    extends:
+      file: docker-compose.yml
+      service: nginx
+    ports: !reset []
+    volumes:
+      - ${STACK_DIR}/nginx-append.conf:/etc/nginx/nginx.conf:ro
+
+  # Two visitors with their own addresses. The NGINX image has curl, and its
+  # locked-down settings carry over.
+  client-1:
+    extends:
+      file: docker-compose.yml
+      service: nginx
+    entrypoint: ["tail", "-f", "/dev/null"]
+    stop_signal: SIGKILL
+    ports: !reset []
+    volumes: !reset []
+    depends_on: !reset {}
+
+  # Written out because older Compose versions ignore !reset in a YAML alias.
+  client-2:
+    extends:
+      file: docker-compose.yml
+      service: nginx
+    entrypoint: ["tail", "-f", "/dev/null"]
+    stop_signal: SIGKILL
+    ports: !reset []
+    volumes: !reset []
+    depends_on: !reset {}
+
+secrets:
+  identity_secret:
+    file: ${STACK_DIR}/identity_secret
+  redis_password:
+    file: ${STACK_DIR}/redis_password
+
+networks:
+  edge: !override
+    internal: true

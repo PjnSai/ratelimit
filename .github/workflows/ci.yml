@@ -12,9 +12,9 @@ jobs:
   go:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-go@v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: "1.27.5"
 
@@ -26,24 +26,43 @@ jobs:
       - name: Verify module checksums
         run: go mod verify
 
-      - uses: golangci/golangci-lint-action@v9
-        with:
-          version: latest
+      - name: Lint
+        run: docker compose -f tools/compose.yml run --rm -T golangci-lint
 
       - name: Test
         run: go test -race -count=1 ./...
 
       - name: Check for known vulnerabilities
-        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+        run: go -C tools run golang.org/x/vuln/cmd/govulncheck -C .. ./...
+
+  stack:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.5"
+
+      - name: Test a copy of the running stack
+        run: go test -tags stack -count=1 -v ./deploy/stack
 
   secrets:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
-      - uses: gitleaks/gitleaks-action@v3
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GITLEAKS_ENABLE_COMMENTS: "false"
+      - name: Look for secrets in every commit
+        shell: bash
+        run: |
+          docker compose -f tools/compose.yml run --rm -T gitleaks 2>&1 | tee "$RUNNER_TEMP/gitleaks.txt"
+          # Gitleaks passes even when it can't read the repo.
+          if grep -q ' ERR ' "$RUNNER_TEMP/gitleaks.txt" ||
+            ! grep -qE '[1-9][0-9]* commits scanned' "$RUNNER_TEMP/gitleaks.txt"; then
+            echo "Gitleaks didn't scan every commit"
+            exit 1
+          fi

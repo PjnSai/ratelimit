@@ -1,5 +1,10 @@
 version: "2"
 
+run:
+  # The stack tests are left out of a normal build, but still linted.
+  build-tags:
+    - stack
+
 linters:
   enable:
     - bodyclose

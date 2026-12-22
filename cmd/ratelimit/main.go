@@ -15,6 +15,7 @@ const usage = `usage: ratelimit <command>
 
 commands:
 serve    run the proxy and the admin endpoints until stopped
+health   check that a running instance answers on both of its ports
 inspect  show one client's state for a rule: --rule <name> --ip <address>`
 
 func main() {
@@ -41,6 +42,11 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 			return fmt.Errorf("serve takes no arguments\n\n%s", usage)
 		}
 		return serve(ctx, logger)
+	case "health":
+		if len(args) > 1 {
+			return fmt.Errorf("health takes no arguments\n\n%s", usage)
+		}
+		return health(ctx, out)
 	case "inspect":
 		return inspect(ctx, args[1:], out)
 	default:
