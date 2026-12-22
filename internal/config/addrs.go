@@ -95,6 +95,30 @@ func loadAddresses(getenv func(string) string) (Addresses, error) {
 	return a, nil
 }
 
+// LoadListenAddresses reads LISTEN_ADDR and ADMIN_ADDR on their own, for the
+// health command, which shouldn't need Redis or any secret.
+func LoadListenAddresses() (listen, admin string, err error) {
+	return loadListenAddresses(os.Getenv)
+}
+
+func loadListenAddresses(getenv func(string) string) (listen, admin string, err error) {
+	var errs []error
+	get := func(name string) string {
+		v := getenv(name)
+		if v == "" {
+			errs = append(errs, fmt.Errorf("%s %w", name, ErrMissingSetting))
+		} else if _, err := checkAddr(v, false); err != nil {
+			errs = append(errs, fmt.Errorf("%s %q %w", name, v, err))
+		}
+		return v
+	}
+	listen, admin = get("LISTEN_ADDR"), get("ADMIN_ADDR")
+	if err := errors.Join(errs...); err != nil {
+		return "", "", err
+	}
+	return listen, admin, nil
+}
+
 // RedisOptions are the go-redis settings for REDIS_ADDR and REDIS_PASSWORD
 // (or REDIS_PASSWORD_FILE).
 func (a Addresses) RedisOptions() *redis.Options {
