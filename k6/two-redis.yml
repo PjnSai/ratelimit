@@ -1,0 +1,16 @@
+# Added on top of compose.yml for the first half of the two-buckets demo. It
+# gives the second limiter a Redis of its own, which is what counting in each
+# instance's memory would amount to.
+
+services:
+  redis-2:
+    extends:
+      file: docker-compose.yml
+      service: redis
+
+  ratelimit-2:
+    environment:
+      REDIS_ADDR: redis-2:6379
+    depends_on:
+      redis-2:
+        condition: service_healthy

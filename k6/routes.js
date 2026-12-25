@@ -10,9 +10,13 @@ const routes = {
 
 // Sends the same request to all three routes at once.
 export function requestAll() {
-  const requests = Object.entries(routes).map(([algorithm, path]) => [
+  requestTo(Object.keys(routes));
+}
+
+export function requestTo(algorithms) {
+  const requests = algorithms.map((algorithm) => [
     'GET',
-    `http://nginx:8080${path}`,
+    `http://nginx:8080${routes[algorithm]}`,
     null,
     { tags: { algorithm } },
   ]);

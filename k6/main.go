@@ -5,6 +5,8 @@
 //	go run ./k6 compare
 //	go run ./k6 memory
 //	go run ./k6 delay
+//	go run ./k6 buckets
+//	go run ./k6 restart
 //
 // The copy has its own project name, networks and secrets and no open ports,
 // so the normal stack is never touched. If a run is cut off before it can tidy
@@ -29,6 +31,8 @@ const usage = `usage: go run ./k6 [-short] <command>
   compare  how much each algorithm lets through around a window edge
   memory   how much Redis memory each algorithm uses per client
   delay    how much time the limiter adds to a request (about 8 minutes)
+  buckets  what goes wrong when each limiter has its own Redis
+  restart  whether requests fail while limiters are replaced, or when one crashes
   clean    remove what an interrupted run left behind
 
   -short   run for a few seconds to check the scripts still work`
@@ -55,6 +59,10 @@ func run(args []string) error {
 		command = memory
 	case "delay":
 		command = delay
+	case "buckets":
+		command = buckets
+	case "restart":
+		command = restart
 	case "clean":
 		command = clean
 	default:

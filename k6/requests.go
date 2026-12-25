@@ -27,7 +27,7 @@ type point struct {
 	Data   struct {
 		Time  time.Time
 		Value float64
-		Tags  struct{ Algorithm, Phase, Status, Check string }
+		Tags  struct{ Algorithm, Phase, Method, Status, Check string }
 	}
 }
 
@@ -55,9 +55,9 @@ func readPoints(r io.Reader) ([]point, error) {
 	return points, lines.Err()
 }
 
-// byAlgorithm sorts out the requests of a run that calls every algorithm. It
-// refuses a run whose counts would be wrong.
-func byAlgorithm(points []point) (requests, error) {
+// sortRequests puts the requests in time order for each algorithm. It refuses
+// a run with a reply that's neither allowed nor denied.
+func sortRequests(points []point) (requests, error) {
 	got := requests{}
 	for _, p := range points {
 		if p.Metric != "http_reqs" {
@@ -69,13 +69,24 @@ func byAlgorithm(points []point) (requests, error) {
 		}
 		got[tags.Algorithm] = append(got[tags.Algorithm], request{p.Data.Time, tags.Status == "200"})
 	}
+	for _, reqs := range got {
+		slices.SortFunc(reqs, func(x, y request) int { return x.at.Compare(y.at) })
+	}
+	return got, nil
+}
 
+// byAlgorithm is sortRequests for a run that calls every algorithm. They must
+// all have had the same number of requests.
+func byAlgorithm(points []point) (requests, error) {
+	got, err := sortRequests(points)
+	if err != nil {
+		return nil, err
+	}
 	want := len(got[algorithms[0]])
 	for _, a := range algorithms {
 		if n := len(got[a]); n == 0 || n != want {
 			return nil, fmt.Errorf("%s got %d requests and %s got %d, want the same number", a, n, algorithms[0], want)
 		}
-		slices.SortFunc(got[a], func(x, y request) int { return x.at.Compare(y.at) })
 	}
 	return got, nil
 }

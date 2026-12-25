@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -237,6 +239,120 @@ func TestDelayTable(t *testing.T) {
 		got := delayTable(direct, []timing{{2, 22, 30}, {2, p95, 9}, {2, 2.5, 4}})
 		if !strings.Contains(got, want) {
 			t.Errorf("middle run with a p95 of %g: got\n%s\nwant %q", p95, got, want)
+		}
+	}
+}
+
+func TestCheckBuckets(t *testing.T) {
+	if err := checkBuckets(20, 10); err != nil {
+		t.Errorf("expected results refused: %v", err)
+	}
+	for _, bad := range [][2]int{{10, 10}, {19, 10}, {20, 11}, {20, 9}} {
+		if err := checkBuckets(bad[0], bad[1]); err == nil {
+			t.Errorf("%d and %d: accepted", bad[0], bad[1])
+		}
+	}
+}
+
+func TestAnsweredBy(t *testing.T) {
+	entries := []logEntry{
+		{Upstream: "172.18.0.4:8080"},
+		{Upstream: "172.18.0.4:8080, 172.18.0.5:8080"},
+		{Upstream: "172.18.0.40:8080"},
+		{Upstream: ""},
+	}
+	for ip, want := range map[string]int{"172.18.0.4": 1, "172.18.0.5": 1, "172.18.0.40": 1, "172.18.0.6": 0} {
+		if got := answeredBy(entries, ip); got != want {
+			t.Errorf("%s: got %d, want %d", ip, got, want)
+		}
+	}
+}
+
+// replies builds one reply a second for each method.
+func replies(statuses map[string][]string) []point {
+	var out []point
+	for method, list := range statuses {
+		for i, status := range list {
+			p := point{Metric: "http_reqs"}
+			p.Data.Time = start.Add(time.Duration(i) * time.Second)
+			p.Data.Tags.Method, p.Data.Tags.Status = method, status
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func TestCheckRolling(t *testing.T) {
+	ok := []string{"200", "200"}
+	for name, tc := range map[string]struct {
+		statuses map[string][]string
+		good     bool
+	}{
+		"all answered":   {map[string][]string{"GET": ok, "HEAD": ok, "POST": ok}, true},
+		"POST failed":    {map[string][]string{"GET": ok, "HEAD": ok, "POST": {"200", "502"}}, true},
+		"GET failed":     {map[string][]string{"GET": {"200", "502"}, "HEAD": ok, "POST": ok}, false},
+		"HEAD dropped":   {map[string][]string{"GET": ok, "HEAD": {"0", "200"}, "POST": ok}, false},
+		"GET refused":    {map[string][]string{"GET": {"429", "200"}, "HEAD": ok, "POST": ok}, false},
+		"no HEAD sent":   {map[string][]string{"GET": ok, "POST": ok}, false},
+		"nothing at all": {nil, false},
+	} {
+		if err := checkRolling(outcomes(replies(tc.statuses))); (err == nil) != tc.good {
+			t.Errorf("%s: got error %v", name, err)
+		}
+	}
+}
+
+func TestCheckRecovered(t *testing.T) {
+	ok := slices.Repeat([]string{"200"}, 20)
+	failedAt := func(i int) []string {
+		out := slices.Clone(ok)
+		out[i] = "502"
+		return out
+	}
+	for name, tc := range map[string]struct {
+		statuses map[string][]string
+		good     bool
+	}{
+		"nothing failed":      {map[string][]string{"GET": ok, "HEAD": ok, "POST": ok}, true},
+		"failed at the crash": {map[string][]string{"GET": failedAt(9), "HEAD": ok, "POST": failedAt(5)}, true},
+		"GET still failing":   {map[string][]string{"GET": failedAt(10), "HEAD": ok, "POST": ok}, false},
+		"POST still failing":  {map[string][]string{"GET": ok, "HEAD": ok, "POST": failedAt(19)}, false},
+		"HEAD stopped early":  {map[string][]string{"GET": ok, "HEAD": ok[:5], "POST": ok}, false},
+		"no traffic at all":   {nil, false},
+	} {
+		if err := checkRecovered(replies(tc.statuses)); (err == nil) != tc.good {
+			t.Errorf("%s: got error %v", name, err)
+		}
+	}
+}
+
+func TestInUse(t *testing.T) {
+	// The limiter at a answers this many of the latest requests.
+	log := func(n int) []logEntry {
+		var out []logEntry
+		for i := range latest {
+			e := logEntry{Upstream: "a:8080", RequestID: strconv.Itoa(i)}
+			if i >= n {
+				e.Upstream = "b:8080"
+			}
+			out = append(out, e)
+		}
+		return out
+	}
+	old := []logEntry{{Upstream: "a:8080", RequestID: "old"}}
+	for name, tc := range map[string]struct {
+		entries, before []logEntry
+		want            bool
+	}{
+		"fair share":            {log(latest / 2), nil, true},
+		"fair share, all new":   {log(latest / 2), old, true},
+		"too few":               {log(share - 1), nil, false},
+		"none":                  {log(0), nil, false},
+		"not enough traffic":    {log(latest)[1:], nil, false},
+		"old requests in there": {append(old, log(latest)[1:]...), old, false},
+	} {
+		if got := inUse(tc.entries, tc.before, "a"); got != tc.want {
+			t.Errorf("%s: got %v", name, got)
 		}
 	}
 }

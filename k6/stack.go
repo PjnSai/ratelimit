@@ -21,17 +21,20 @@ const (
 	highRulesFile = "k6/rules-high.yaml"
 )
 
-type stack struct{ dir string }
+type stack struct {
+	dir       string
+	overrides []string // extra Compose files
+}
 
 // withStack starts a copy of the stack that uses these rules, calls fn and
 // removes the copy again.
-func withStack(ctx context.Context, rules string, fn func(*stack) error) (err error) {
+func withStack(ctx context.Context, rules string, fn func(*stack) error, overrides ...string) (err error) {
 	dir, err := os.MkdirTemp("", project+"-")
 	if err != nil {
 		return err
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
-	s := &stack{dir: dir}
+	s := &stack{dir: dir, overrides: overrides}
 	if err := s.writeFiles(rules); err != nil {
 		return err
 	}
@@ -91,6 +94,9 @@ func (s *stack) compose(ctx context.Context, timeout time.Duration, args ...stri
 	base := []string{
 		"compose", "--progress", "quiet", "-p", project,
 		"-f", "docker-compose.yml", "-f", "k6/compose.yml",
+	}
+	for _, f := range s.overrides {
+		base = append(base, "-f", f)
 	}
 	// Set here so nothing from the shell or an env file reaches the copy.
 	return docker(ctx, append(base, args...),
