@@ -16,25 +16,23 @@ import (
 )
 
 const (
-	project   = "ratelimit-k6"
-	rulesFile = "k6/rules.yaml"
+	project       = "ratelimit-k6"
+	rulesFile     = "k6/rules.yaml"
+	highRulesFile = "k6/rules-high.yaml"
 )
 
-type stack struct {
-	dir   string
-	limit int
-}
+type stack struct{ dir string }
 
-// withStack starts a copy of the stack where every algorithm allows limit
-// requests per period, calls fn and removes the copy again.
-func withStack(ctx context.Context, limit int, period time.Duration, fn func(*stack) error) (err error) {
+// withStack starts a copy of the stack that uses these rules, calls fn and
+// removes the copy again.
+func withStack(ctx context.Context, rules string, fn func(*stack) error) (err error) {
 	dir, err := os.MkdirTemp("", project+"-")
 	if err != nil {
 		return err
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
-	s := &stack{dir: dir, limit: limit}
-	if err := s.writeFiles(period); err != nil {
+	s := &stack{dir: dir}
+	if err := s.writeFiles(rules); err != nil {
 		return err
 	}
 
@@ -43,7 +41,7 @@ func withStack(ctx context.Context, limit int, period time.Duration, fn func(*st
 	}
 	// Ctrl+C cancels ctx, and the copy still has to go.
 	defer func() { err = errors.Join(err, s.remove(context.WithoutCancel(ctx))) }()
-	fmt.Fprintf(os.Stderr, "Starting a copy of the stack with a limit of %d per %s\n", limit, period)
+	fmt.Fprintln(os.Stderr, "Starting a copy of the stack")
 	if _, err := s.compose(ctx, 8*time.Minute, "up", "-d", "--build", "--wait", "--wait-timeout", "120"); err != nil {
 		logs, _ := s.compose(ctx, time.Minute, "logs", "--no-color", "--tail", "20")
 		return fmt.Errorf("starting the stack: %w\n%s", err, logs)
@@ -51,17 +49,13 @@ func withStack(ctx context.Context, limit int, period time.Duration, fn func(*st
 	return fn(s)
 }
 
-func (s *stack) writeFiles(period time.Duration) error {
-	rules, err := os.ReadFile(rulesFile)
-	if err != nil {
-		return err
-	}
+func (s *stack) writeFiles(rules string) error {
 	key := make([]byte, 32)
 	_, _ = rand.Read(key)
 	files := map[string]string{
 		"identity_secret": hex.EncodeToString(key),
 		"redis_password":  rand.Text(),
-		"rules.yaml":      fillRules(string(rules), s.limit, period),
+		"rules.yaml":      rules,
 	}
 	for name, data := range files {
 		// The containers read these as other users, so on Linux they have to
@@ -73,8 +67,12 @@ func (s *stack) writeFiles(period time.Duration) error {
 	return nil
 }
 
-func fillRules(rules string, limit int, period time.Duration) string {
-	return strings.NewReplacer(": LIMIT", ": "+strconv.Itoa(limit), ": PERIOD", ": "+period.String()).Replace(rules)
+// limitRules returns rules.yaml with every algorithm allowing limit requests
+// per period.
+func limitRules(limit int, period time.Duration) (string, error) {
+	rules, err := os.ReadFile(rulesFile)
+	fill := strings.NewReplacer(": LIMIT", ": "+strconv.Itoa(limit), ": PERIOD", ": "+period.String())
+	return fill.Replace(string(rules)), err
 }
 
 func clean(ctx context.Context, _ bool) (string, error) {
@@ -94,20 +92,24 @@ func (s *stack) compose(ctx context.Context, timeout time.Duration, args ...stri
 		"compose", "--progress", "quiet", "-p", project,
 		"-f", "docker-compose.yml", "-f", "k6/compose.yml",
 	}
-	cmd := exec.CommandContext(ctx, "docker", append(base, args...)...) //nolint:gosec // arguments come from this package
 	// Set here so nothing from the shell or an env file reaches the copy.
-	cmd.Env = append(os.Environ(),
+	return docker(ctx, append(base, args...),
 		"RATELIMIT_ENV=local",
 		"NGINX_LOG_IP=off",
 		"STACK_DIR="+filepath.ToSlash(s.dir),
 	)
+}
+
+func docker(ctx context.Context, args []string, env ...string) (string, error) {
+	cmd := exec.CommandContext(ctx, "docker", args...) //nolint:gosec // arguments come from this package
+	cmd.Env = append(os.Environ(), env...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {
 		if ctx.Err() != nil {
 			err = ctx.Err()
 		}
-		return stdout.String(), fmt.Errorf("docker compose %s: %w\n%s", args[0], err, stderr.String())
+		return stdout.String(), fmt.Errorf("docker %s: %w\n%s", strings.Join(args, " "), err, stderr.String())
 	}
 	return stdout.String(), nil
 }
@@ -122,9 +124,9 @@ func (s *stack) redis(ctx context.Context, args ...string) (string, error) {
 	return strings.TrimSpace(out), err
 }
 
-// k6 runs one script and returns its requests.
-func (s *stack) k6(ctx context.Context, script string, env ...string) (requests, error) {
-	args := []string{"run", "--rm", "-T", "--no-deps", "-e", "LIMIT=" + strconv.Itoa(s.limit)}
+// k6 runs one script and returns its measurements.
+func (s *stack) k6(ctx context.Context, script string, env ...string) ([]point, error) {
+	args := []string{"run", "--rm", "-T", "--no-deps"}
 	for _, e := range env {
 		args = append(args, "-e", e)
 	}
@@ -133,5 +135,5 @@ func (s *stack) k6(ctx context.Context, script string, env ...string) (requests,
 	if err != nil {
 		return nil, err
 	}
-	return readRequests(strings.NewReader(out))
+	return readPoints(strings.NewReader(out))
 }

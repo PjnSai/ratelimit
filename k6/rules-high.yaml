@@ -1,0 +1,24 @@
+# Rules for the k6 runs that measure time or restart limiters, used only in
+# their own copy of the stack. Timeouts are the same as config/rules.yaml, but
+# the limits are too high to reach, so nothing is refused.
+
+defaults:
+  redis_timeout: 50ms
+  trust_proxy_hops: 1
+  max_body_bytes: 16384
+
+  server:
+    read_header_timeout: 5s
+    read_timeout: 10s
+    write_timeout: 10s
+    idle_timeout: 60s
+    shutdown_timeout: 10s
+    max_header_bytes: 8192
+
+  upstream:
+    dial_timeout: 1s
+    response_header_timeout: 4s
+
+  rules:
+    redirect: {algorithm: token_bucket, burst: 1000000, rate: 1000000, per: 1m, fail: open}
+    default: {algorithm: token_bucket, burst: 1000000, rate: 1000000, per: 1m, fail: open}

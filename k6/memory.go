@@ -25,9 +25,17 @@ func memory(ctx context.Context, short bool) (string, error) {
 	used := map[string][]string{}
 	for _, limit := range limits {
 		// A long period, so nothing expires or refills before it's measured.
-		err := withStack(ctx, limit, 24*time.Hour, func(s *stack) error {
-			fmt.Fprintln(os.Stderr, "Using up every limit")
-			reqs, err := s.k6(ctx, "fill.js")
+		rules, err := limitRules(limit, 24*time.Hour)
+		if err != nil {
+			return "", err
+		}
+		err = withStack(ctx, rules, func(s *stack) error {
+			fmt.Fprintf(os.Stderr, "Using up a limit of %d\n", limit)
+			points, err := s.k6(ctx, "fill.js", fmt.Sprintf("LIMIT=%d", limit))
+			if err != nil {
+				return err
+			}
+			reqs, err := byAlgorithm(points)
 			if err != nil {
 				return err
 			}

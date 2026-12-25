@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -45,7 +46,7 @@ func TestMostAllowed(t *testing.T) {
 	}
 }
 
-func point(metric, algorithm, status string, value int) string {
+func line(metric, algorithm, status string, value int) string {
 	return fmt.Sprintf(`{"metric":%q,"type":"Point","data":{"time":"2026-01-01T12:00:00.5Z","value":%d,"tags":{"algorithm":%q,"status":%q}}}`+"\n",
 		metric, value, algorithm, status)
 }
@@ -53,9 +54,16 @@ func point(metric, algorithm, status string, value int) string {
 func TestReadRequests(t *testing.T) {
 	good := `{"type":"Metric","data":{"name":"http_reqs"},"metric":"http_reqs"}` + "\n"
 	for _, a := range algorithms {
-		good += point("http_reqs", a, "200", 1) + point("http_reqs", a, "429", 1) + point("checks", a, "", 1)
+		good += line("http_reqs", a, "200", 1) + line("http_reqs", a, "429", 1) + line("checks", a, "", 1)
 	}
-	got, err := readRequests(strings.NewReader(good))
+	read := func(output string) (requests, error) {
+		points, err := readPoints(strings.NewReader(output))
+		if err != nil {
+			return nil, err
+		}
+		return byAlgorithm(points)
+	}
+	got, err := read(good)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,13 +78,13 @@ func TestReadRequests(t *testing.T) {
 		"nothing sent":       {"", "got 0 requests"},
 		"Redis error":        {swap(`"429"`, `"503"`), "status 503"},
 		"can't connect":      {swap(`"200"`, `"0"`), "status 0"},
-		"failed check":       {good + point("checks", "sliding_log", "", 0), "check failed"},
-		"dropped iterations": {good + point("dropped_iterations", "", "", 1), "too busy"},
-		"uneven traffic":     {good + point("http_reqs", "sliding_log", "200", 1), "same number"},
+		"failed check":       {good + line("checks", "sliding_log", "", 0), "check failed"},
+		"dropped iterations": {good + line("dropped_iterations", "", "", 1), "too busy"},
+		"uneven traffic":     {good + line("http_reqs", "sliding_log", "200", 1), "same number"},
 		"route never called": {strings.ReplaceAll(good, "token_bucket", "other"), "token_bucket got 0"},
 		"not JSON":           {good + "panic\n", "k6 output"},
 	} {
-		_, err := readRequests(strings.NewReader(tc.output))
+		_, err := read(tc.output)
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: got error %v, want one with %q", name, err, tc.want)
 		}
@@ -128,33 +136,107 @@ func TestCheckPeaks(t *testing.T) {
 	}
 }
 
-// The limiter would refuse a bad file too, but only once Docker has started it.
-func TestRulesAreValid(t *testing.T) {
-	data, err := os.ReadFile("rules.yaml")
-	if err != nil {
+// loadRules checks a rules file the way the limiter does at startup.
+func loadRules(t *testing.T, rules string) config.Settings {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "rules.yaml")
+	if err := os.WriteFile(path, []byte(rules), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("RATELIMIT_ENV", "local")
 	t.Setenv("IDENTITY_SECRET", strings.Repeat("0f", 32))
 	t.Setenv("IDENTITY_SECRET_FILE", "")
+	t.Setenv("RULES_FILE", path)
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cfg.Settings
+}
+
+func TestLimitRulesAreValid(t *testing.T) {
+	t.Chdir("..")
 	for _, tc := range []struct {
 		limit  int
 		period time.Duration
 	}{{10, time.Minute}, {100, 24 * time.Hour}, {1000, 24 * time.Hour}} {
-		path := filepath.Join(t.TempDir(), "rules.yaml")
-		if err := os.WriteFile(path, []byte(fillRules(string(data), tc.limit, tc.period)), 0o600); err != nil {
+		rules, err := limitRules(tc.limit, tc.period)
+		if err != nil {
 			t.Fatal(err)
 		}
-		t.Setenv("RULES_FILE", path)
-		cfg, err := config.Load()
-		if err != nil {
-			t.Errorf("limit %d: %v", tc.limit, err)
-			continue
-		}
-		for name, r := range cfg.Settings.Rules {
+		for name, r := range loadRules(t, rules).Rules {
 			if max(r.Limit, r.Burst) != tc.limit || r.Per != tc.period || r.Fail != "closed" {
 				t.Errorf("limit %d per %s: %s is %+v", tc.limit, tc.period, name, r)
 			}
+		}
+	}
+}
+
+// Timings only mean something with the timeouts the real rules use.
+func TestHighRulesMatchTheRealOnes(t *testing.T) {
+	t.Chdir("..")
+	var got [2]config.Settings
+	for i, path := range []string{highRulesFile, "config/rules.yaml"} {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got[i] = loadRules(t, string(data))
+	}
+	high, normal := got[0], got[1]
+	for name, r := range high.Rules {
+		if r.Algorithm != normal.Rules[name].Algorithm || r.Fail != normal.Rules[name].Fail {
+			t.Errorf("%s is %s and fails %s, unlike the real one", name, r.Algorithm, r.Fail)
+		}
+		if r.Burst < 1_000_000 {
+			t.Errorf("%s has a burst of %d, which a run could reach", name, r.Burst)
+		}
+	}
+	high.Rules, normal.Rules = nil, nil
+	if !reflect.DeepEqual(high, normal) {
+		t.Errorf("settings are %+v, want %+v", high, normal)
+	}
+}
+
+func durations(phase string, ms ...float64) []point {
+	var out []point
+	for _, v := range ms {
+		p := point{Metric: "http_req_duration"}
+		p.Data.Value = v
+		p.Data.Tags.Phase = phase
+		out = append(out, p)
+	}
+	return out
+}
+
+func TestReadTiming(t *testing.T) {
+	var ms []float64
+	for i := 100; i > 0; i-- {
+		ms = append(ms, float64(i))
+	}
+	points := append(durations("warmup", 5000, 6000), durations("measure", ms...)...)
+	got, err := readTiming(points, 100)
+	if want := (timing{50, 95, 99}); err != nil || got != want {
+		t.Errorf("got %v, error %v, want %v", got, err, want)
+	}
+	if _, err := readTiming(points, 102); err == nil {
+		t.Error("two missing requests were accepted")
+	}
+	if _, err := readTiming(points, 98); err == nil {
+		t.Error("two extra requests were accepted")
+	}
+}
+
+func TestDelayTable(t *testing.T) {
+	direct := []timing{{1, 2, 3}, {1, 2, 3}, {1, 2, 3}}
+	for p95, want := range map[float64]string{
+		3:    "Added at p95: 1.00 (middle run, all from 0.50 to 20.00). The target of under 5 was met.",
+		7:    "Added at p95: 5.00 (middle run, all from 0.50 to 20.00). The target of under 5 was missed.",
+		6.99: "Added at p95: 4.99 (middle run, all from 0.50 to 20.00). The target of under 5 was met.",
+	} {
+		got := delayTable(direct, []timing{{2, 22, 30}, {2, p95, 9}, {2, 2.5, 4}})
+		if !strings.Contains(got, want) {
+			t.Errorf("middle run with a p95 of %g: got\n%s\nwant %q", p95, got, want)
 		}
 	}
 }

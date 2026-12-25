@@ -30,6 +30,8 @@ services:
     profiles: [k6]
     networks:
       - ratelimit
+      # For reaching whoami without going through the limiter.
+      - edge
 
 secrets:
   identity_secret:

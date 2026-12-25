@@ -23,14 +23,23 @@ type peak struct{ burst, period int }
 func burstWindow(period time.Duration) time.Duration { return period / 12 }
 
 func compare(ctx context.Context, short bool) (string, error) {
-	var table strings.Builder
 	period := time.Minute
 	if short {
 		period = 15 * time.Second
 	}
-	err := withStack(ctx, compareLimit, period, func(s *stack) error {
+	rules, err := limitRules(compareLimit, period)
+	if err != nil {
+		return "", err
+	}
+	var table strings.Builder
+	err = withStack(ctx, rules, func(s *stack) error {
 		fmt.Fprintf(os.Stderr, "Sending traffic across a window edge, up to %s\n", 2*period+10*time.Second)
-		reqs, err := s.k6(ctx, "compare.js", fmt.Sprintf("PERIOD_SECONDS=%d", int(period.Seconds())))
+		points, err := s.k6(ctx, "compare.js",
+			fmt.Sprintf("LIMIT=%d", compareLimit), fmt.Sprintf("PERIOD_SECONDS=%d", int(period.Seconds())))
+		if err != nil {
+			return err
+		}
+		reqs, err := byAlgorithm(points)
 		if err != nil {
 			return err
 		}

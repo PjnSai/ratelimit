@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"slices"
@@ -19,42 +20,54 @@ type request struct {
 // requests holds what one k6 run sent, by algorithm and in time order.
 type requests map[string][]request
 
-// readRequests reads k6's JSON output. It refuses a run with anything in it
-// that would make the counts wrong.
-func readRequests(r io.Reader) (requests, error) {
-	got := requests{}
+// point is one measurement in k6's JSON output.
+type point struct {
+	Metric string
+	Type   string
+	Data   struct {
+		Time  time.Time
+		Value float64
+		Tags  struct{ Algorithm, Phase, Status, Check string }
+	}
+}
+
+// readPoints reads k6's JSON output. It refuses a run with a failed check or
+// requests k6 couldn't send.
+func readPoints(r io.Reader) ([]point, error) {
+	var points []point
 	lines := bufio.NewScanner(r)
 	for lines.Scan() {
-		var p struct {
-			Metric string
-			Type   string
-			Data   struct {
-				Time  time.Time
-				Value float64
-				Tags  struct{ Algorithm, Status, Check string }
-			}
-		}
+		var p point
 		if err := json.Unmarshal(lines.Bytes(), &p); err != nil {
 			return nil, fmt.Errorf("k6 output %q: %w", lines.Text(), err)
 		}
 		if p.Type != "Point" {
 			continue
 		}
-		tags := p.Data.Tags
-		switch {
-		case p.Metric == "http_reqs":
-			if tags.Status != "200" && tags.Status != "429" {
-				return nil, fmt.Errorf("%s: a request got status %s, want 200 or 429", tags.Algorithm, tags.Status)
-			}
-			got[tags.Algorithm] = append(got[tags.Algorithm], request{p.Data.Time, tags.Status == "200"})
-		case p.Metric == "checks" && p.Data.Value != 1:
-			return nil, fmt.Errorf("check failed: %s", tags.Check)
-		case p.Metric == "dropped_iterations" && p.Data.Value > 0:
-			return nil, fmt.Errorf("k6 couldn't send every request on time, so the computer was too busy")
+		if p.Metric == "checks" && p.Data.Value != 1 {
+			return nil, fmt.Errorf("check failed: %s", p.Data.Tags.Check)
 		}
+		if p.Metric == "dropped_iterations" && p.Data.Value > 0 {
+			return nil, errors.New("k6 couldn't send every request on time, so the computer was too busy")
+		}
+		points = append(points, p)
 	}
-	if err := lines.Err(); err != nil {
-		return nil, err
+	return points, lines.Err()
+}
+
+// byAlgorithm sorts out the requests of a run that calls every algorithm. It
+// refuses a run whose counts would be wrong.
+func byAlgorithm(points []point) (requests, error) {
+	got := requests{}
+	for _, p := range points {
+		if p.Metric != "http_reqs" {
+			continue
+		}
+		tags := p.Data.Tags
+		if tags.Status != "200" && tags.Status != "429" {
+			return nil, fmt.Errorf("%s: a request got status %s, want 200 or 429", tags.Algorithm, tags.Status)
+		}
+		got[tags.Algorithm] = append(got[tags.Algorithm], request{p.Data.Time, tags.Status == "200"})
 	}
 
 	want := len(got[algorithms[0]])
