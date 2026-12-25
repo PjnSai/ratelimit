@@ -202,3 +202,14 @@ func TestLogIPSettingFailsSafe(t *testing.T) {
 		t.Error("nothing is mounted at /etc/nginx/log-ip.conf")
 	}
 }
+
+// ADR-58: the k6 rules and overrides are only for throwaway copies.
+func TestNormalStackUsesNothingFromK6(t *testing.T) {
+	data, err := os.ReadFile("../docker-compose.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "k6") {
+		t.Error("docker-compose.yml mentions k6")
+	}
+}

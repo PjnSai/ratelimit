@@ -1,0 +1,27 @@
+# Rules for the k6 runs, used only in their own copy of the stack. The runner
+# fills in LIMIT and PERIOD. Each algorithm gets one route and the same limit.
+#
+# They fail closed, so a Redis error shows up as a 503 instead of letting
+# requests through uncounted.
+
+defaults:
+  redis_timeout: 500ms
+  trust_proxy_hops: 1
+  max_body_bytes: 16384
+
+  server:
+    read_header_timeout: 5s
+    read_timeout: 10s
+    write_timeout: 10s
+    idle_timeout: 60s
+    shutdown_timeout: 10s
+    max_header_bytes: 8192
+
+  upstream:
+    dial_timeout: 1s
+    response_header_timeout: 4s
+
+  rules:
+    default: {algorithm: fixed_window, limit: LIMIT, per: PERIOD, fail: closed}
+    manage: {algorithm: sliding_log, limit: LIMIT, per: PERIOD, fail: closed}
+    redirect: {algorithm: token_bucket, burst: LIMIT, rate: LIMIT, per: PERIOD, fail: closed}

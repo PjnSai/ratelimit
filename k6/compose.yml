@@ -1,0 +1,42 @@
+# Added on top of docker-compose.yml by the k6 runner, which runs it as a
+# separate project with no open ports. STACK_DIR is a temporary folder the
+# runner fills with new secrets and the rules for the run.
+
+services:
+  ratelimit-1:
+    image: ratelimit:k6
+    ports: !reset []
+    environment:
+      RULES_FILE: /app/k6-rules.yaml
+    volumes:
+      - ${STACK_DIR}/rules.yaml:/app/k6-rules.yaml:ro
+
+  ratelimit-2:
+    image: ratelimit:k6
+    ports: !reset []
+    environment:
+      RULES_FILE: /app/k6-rules.yaml
+    volumes:
+      - ${STACK_DIR}/rules.yaml:/app/k6-rules.yaml:ro
+
+  nginx:
+    ports: !reset []
+
+  k6:
+    extends:
+      file: tools/compose.yml
+      service: k6
+    # Only started by "docker compose run".
+    profiles: [k6]
+    networks:
+      - ratelimit
+
+secrets:
+  identity_secret:
+    file: ${STACK_DIR}/identity_secret
+  redis_password:
+    file: ${STACK_DIR}/redis_password
+
+networks:
+  edge: !override
+    internal: true

@@ -1,0 +1,137 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+)
+
+const (
+	project   = "ratelimit-k6"
+	rulesFile = "k6/rules.yaml"
+)
+
+type stack struct {
+	dir   string
+	limit int
+}
+
+// withStack starts a copy of the stack where every algorithm allows limit
+// requests per period, calls fn and removes the copy again.
+func withStack(ctx context.Context, limit int, period time.Duration, fn func(*stack) error) (err error) {
+	dir, err := os.MkdirTemp("", project+"-")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+	s := &stack{dir: dir, limit: limit}
+	if err := s.writeFiles(period); err != nil {
+		return err
+	}
+
+	if err := s.remove(ctx); err != nil {
+		return fmt.Errorf("clearing the last run (is Docker running?): %w", err)
+	}
+	// Ctrl+C cancels ctx, and the copy still has to go.
+	defer func() { err = errors.Join(err, s.remove(context.WithoutCancel(ctx))) }()
+	fmt.Fprintf(os.Stderr, "Starting a copy of the stack with a limit of %d per %s\n", limit, period)
+	if _, err := s.compose(ctx, 8*time.Minute, "up", "-d", "--build", "--wait", "--wait-timeout", "120"); err != nil {
+		logs, _ := s.compose(ctx, time.Minute, "logs", "--no-color", "--tail", "20")
+		return fmt.Errorf("starting the stack: %w\n%s", err, logs)
+	}
+	return fn(s)
+}
+
+func (s *stack) writeFiles(period time.Duration) error {
+	rules, err := os.ReadFile(rulesFile)
+	if err != nil {
+		return err
+	}
+	key := make([]byte, 32)
+	_, _ = rand.Read(key)
+	files := map[string]string{
+		"identity_secret": hex.EncodeToString(key),
+		"redis_password":  rand.Text(),
+		"rules.yaml":      fillRules(string(rules), s.limit, period),
+	}
+	for name, data := range files {
+		// The containers read these as other users, so on Linux they have to
+		// be world-readable. The folder itself is closed to other accounts.
+		if err := os.WriteFile(filepath.Join(s.dir, name), []byte(data), 0o644); err != nil { //nolint:gosec // see above
+			return err
+		}
+	}
+	return nil
+}
+
+func fillRules(rules string, limit int, period time.Duration) string {
+	return strings.NewReplacer(": LIMIT", ": "+strconv.Itoa(limit), ": PERIOD", ": "+period.String()).Replace(rules)
+}
+
+func clean(ctx context.Context, _ bool) (string, error) {
+	return "", (&stack{}).remove(ctx)
+}
+
+func (s *stack) remove(ctx context.Context) error {
+	_, err := s.compose(ctx, 2*time.Minute, "--profile", "k6", "down", "--volumes", "--remove-orphans", "--timeout", "5")
+	return err
+}
+
+// compose runs docker compose on the copy and returns its stdout.
+func (s *stack) compose(ctx context.Context, timeout time.Duration, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	base := []string{
+		"compose", "--progress", "quiet", "-p", project,
+		"-f", "docker-compose.yml", "-f", "k6/compose.yml",
+	}
+	cmd := exec.CommandContext(ctx, "docker", append(base, args...)...) //nolint:gosec // arguments come from this package
+	// Set here so nothing from the shell or an env file reaches the copy.
+	cmd.Env = append(os.Environ(),
+		"RATELIMIT_ENV=local",
+		"NGINX_LOG_IP=off",
+		"STACK_DIR="+filepath.ToSlash(s.dir),
+	)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if err := cmd.Run(); err != nil {
+		if ctx.Err() != nil {
+			err = ctx.Err()
+		}
+		return stdout.String(), fmt.Errorf("docker compose %s: %w\n%s", args[0], err, stderr.String())
+	}
+	return stdout.String(), nil
+}
+
+// redis runs one redis-cli command.
+func (s *stack) redis(ctx context.Context, args ...string) (string, error) {
+	base := []string{
+		"exec", "-T", "redis", "sh", "-c",
+		`REDISCLI_AUTH="$(cat /run/secrets/redis_password)" exec redis-cli "$@"`, "sh",
+	}
+	out, err := s.compose(ctx, time.Minute, append(base, args...)...)
+	return strings.TrimSpace(out), err
+}
+
+// k6 runs one script and returns its requests.
+func (s *stack) k6(ctx context.Context, script string, env ...string) (requests, error) {
+	args := []string{"run", "--rm", "-T", "--no-deps", "-e", "LIMIT=" + strconv.Itoa(s.limit)}
+	for _, e := range env {
+		args = append(args, "-e", e)
+	}
+	args = append(args, "k6", "run", "--quiet", "--summary-mode", "disabled", "--out", "json=-", "/scripts/"+script)
+	out, err := s.compose(ctx, 5*time.Minute, args...)
+	if err != nil {
+		return nil, err
+	}
+	return readRequests(strings.NewReader(out))
+}
