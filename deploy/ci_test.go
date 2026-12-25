@@ -74,7 +74,7 @@ func TestToolsArePinnedAndKeptUpToDate(t *testing.T) {
 	var c compose
 	loadYAML(t, "../tools/compose.yml", &c)
 	pinnedImage := regexp.MustCompile(`^[\w./-]+:v?\d+\.\d+\.\d+(-\w+)?@sha256:[0-9a-f]{64}$`)
-	for _, name := range []string{"gitleaks", "golangci-lint", "syft", "trivy"} {
+	for _, name := range []string{"gitleaks", "golangci-lint", "k6", "syft", "trivy"} {
 		if _, ok := c.Services[name]; !ok {
 			t.Errorf("tools/compose.yml has no %s service", name)
 		}
