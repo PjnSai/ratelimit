@@ -31,8 +31,7 @@ type point struct {
 	}
 }
 
-// readPoints reads k6's JSON output. It refuses a run with a failed check or
-// requests k6 couldn't send.
+// readPoints reads k6's JSON output. It refuses a run with a failed check.
 func readPoints(r io.Reader) ([]point, error) {
 	var points []point
 	lines := bufio.NewScanner(r)
@@ -47,12 +46,20 @@ func readPoints(r io.Reader) ([]point, error) {
 		if p.Metric == "checks" && p.Data.Value != 1 {
 			return nil, fmt.Errorf("check failed: %s", p.Data.Tags.Check)
 		}
-		if p.Metric == "dropped_iterations" && p.Data.Value > 0 {
-			return nil, errors.New("k6 couldn't send every request on time, so the computer was too busy")
-		}
 		points = append(points, p)
 	}
 	return points, lines.Err()
+}
+
+// checkOnTime refuses a run with requests k6 couldn't send when they were due.
+// Short runs skip it, so a slow CI machine doesn't fail them.
+func checkOnTime(points []point) error {
+	for _, p := range points {
+		if p.Metric == "dropped_iterations" && p.Data.Value > 0 {
+			return errors.New("k6 couldn't send every request on time, so the computer was too busy")
+		}
+	}
+	return nil
 }
 
 // sortRequests puts the requests in time order for each algorithm. It refuses

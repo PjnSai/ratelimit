@@ -39,6 +39,11 @@ func compare(ctx context.Context, short bool) (string, error) {
 		if err != nil {
 			return err
 		}
+		if !short {
+			if err := checkOnTime(points); err != nil {
+				return err
+			}
+		}
 		reqs, err := byAlgorithm(points)
 		if err != nil {
 			return err

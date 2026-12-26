@@ -63,6 +63,9 @@ func TestReadRequests(t *testing.T) {
 		if err != nil {
 			return nil, err
 		}
+		if err := checkOnTime(points); err != nil {
+			return nil, err
+		}
 		return byAlgorithm(points)
 	}
 	got, err := read(good)
@@ -217,14 +220,20 @@ func TestReadTiming(t *testing.T) {
 		ms = append(ms, float64(i))
 	}
 	points := append(durations("warmup", 5000, 6000), durations("measure", ms...)...)
-	got, err := readTiming(points, 100)
+	got, err := readTiming(points)
 	if want := (timing{50, 95, 99}); err != nil || got != want {
 		t.Errorf("got %v, error %v, want %v", got, err, want)
 	}
-	if _, err := readTiming(points, 102); err == nil {
+	if _, err := readTiming(points[:2]); err == nil {
+		t.Error("a run with only a warm-up was accepted")
+	}
+	if err := checkMeasured(points, 100); err != nil {
+		t.Error(err)
+	}
+	if err := checkMeasured(points, 102); err == nil {
 		t.Error("two missing requests were accepted")
 	}
-	if _, err := readTiming(points, 98); err == nil {
+	if err := checkMeasured(points, 98); err == nil {
 		t.Error("two extra requests were accepted")
 	}
 }

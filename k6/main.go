@@ -7,6 +7,7 @@
 //	go run ./k6 delay
 //	go run ./k6 buckets
 //	go run ./k6 restart
+//	go run ./k6 all
 //
 // The copy has its own project name, networks and secrets and no open ports,
 // so the normal stack is never touched. If a run is cut off before it can tidy
@@ -33,9 +34,24 @@ const usage = `usage: go run ./k6 [-short] <command>
   delay    how much time the limiter adds to a request (about 8 minutes)
   buckets  what goes wrong when each limiter has its own Redis
   restart  whether requests fail while limiters are replaced, or when one crashes
+  all      all of the above (about 15 minutes)
   clean    remove what an interrupted run left behind
 
-  -short   run for a few seconds to check the scripts still work`
+  -short   check that the scripts still work, without judging how fast it is`
+
+type command struct {
+	name string
+	run  func(ctx context.Context, short bool) (table string, err error)
+}
+
+// measurements is what "all" runs, in this order.
+var measurements = []command{
+	{"compare", compare},
+	{"memory", memory},
+	{"delay", delay},
+	{"buckets", buckets},
+	{"restart", restart},
+}
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {
@@ -51,21 +67,17 @@ func run(args []string) error {
 	if err := flags.Parse(args); err != nil || flags.NArg() != 1 {
 		return errors.New(usage)
 	}
-	var command func(ctx context.Context, short bool) (table string, err error)
-	switch flags.Arg(0) {
-	case "compare":
-		command = compare
-	case "memory":
-		command = memory
-	case "delay":
-		command = delay
-	case "buckets":
-		command = buckets
-	case "restart":
-		command = restart
-	case "clean":
-		command = clean
-	default:
+	name := flags.Arg(0)
+	var chosen []command
+	for _, c := range measurements {
+		if c.name == name || name == "all" {
+			chosen = append(chosen, c)
+		}
+	}
+	if name == "clean" {
+		chosen = []command{{"clean", clean}}
+	}
+	if len(chosen) == 0 {
 		return errors.New(usage)
 	}
 	if _, err := os.Stat(rulesFile); err != nil {
@@ -73,8 +85,18 @@ func run(args []string) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	// The table can come with an error, when the results aren't as expected.
-	table, err := command(ctx, *short)
-	fmt.Print(table)
-	return err
+	for _, c := range chosen {
+		// The table can come with an error, when the results aren't as expected.
+		table, err := c.run(ctx, *short)
+		if table != "" {
+			fmt.Println(table)
+		}
+		if err != nil {
+			return fmt.Errorf("%s: %w", c.name, err)
+		}
+	}
+	if *short {
+		fmt.Println("This was a short run, so ignore the numbers.")
+	}
+	return nil
 }

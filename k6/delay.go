@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"os"
@@ -37,7 +38,16 @@ func delay(ctx context.Context, short bool) (string, error) {
 			if err != nil {
 				return timing{}, err
 			}
-			return readTiming(points, measure*delayRate)
+			if short {
+				return readTiming(points)
+			}
+			if err := checkOnTime(points); err != nil {
+				return timing{}, err
+			}
+			if err := checkMeasured(points, measure*delayRate); err != nil {
+				return timing{}, err
+			}
+			return readTiming(points)
 		}
 		for i := range runs {
 			fmt.Fprintf(os.Stderr, "Run %d of %d: straight to the upstream, then through the limiter\n", i+1, runs)
@@ -74,20 +84,34 @@ func checkNothingElseRuns(ctx context.Context) error {
 	return nil
 }
 
-// readTiming leaves out the warm-up. want is how many requests should be left.
-func readTiming(points []point, want int) (timing, error) {
+// checkMeasured refuses a run that didn't measure as many requests as planned.
+func checkMeasured(points []point, want int) error {
+	// k6 can start one request more or less at the very end.
+	if n := len(measured(points)); n < want-1 || n > want+1 {
+		return fmt.Errorf("%d requests were measured, want %d", n, want)
+	}
+	return nil
+}
+
+func readTiming(points []point) (timing, error) {
+	ms := measured(points)
+	if len(ms) == 0 {
+		return timing{}, errors.New("no requests were measured")
+	}
+	return timing{percentile(ms, 50), percentile(ms, 95), percentile(ms, 99)}, nil
+}
+
+// measured returns how long each reply took, fastest first, without the
+// warm-up.
+func measured(points []point) []float64 {
 	var ms []float64
 	for _, p := range points {
 		if p.Metric == "http_req_duration" && p.Data.Tags.Phase == "measure" {
 			ms = append(ms, p.Data.Value)
 		}
 	}
-	// k6 can start one request more or less at the very end.
-	if len(ms) < want-1 || len(ms) > want+1 {
-		return timing{}, fmt.Errorf("%d requests were measured, want %d", len(ms), want)
-	}
 	slices.Sort(ms)
-	return timing{percentile(ms, 50), percentile(ms, 95), percentile(ms, 99)}, nil
+	return ms
 }
 
 // percentile returns the value that p% of the sorted values don't go over.

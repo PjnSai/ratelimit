@@ -42,6 +42,11 @@ func restart(ctx context.Context, short bool) (string, error) {
 		if err != nil {
 			return fmt.Errorf("rolling restart: %w", err)
 		}
+		if !short {
+			if err := checkOnTime(points); err != nil {
+				return fmt.Errorf("rolling restart: %w", err)
+			}
+		}
 		got := outcomes(points)
 		addOutcomes(&table, "Rolling restart", got)
 		if err := checkRolling(got); err != nil {
