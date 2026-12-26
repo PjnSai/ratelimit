@@ -1,5 +1,5 @@
-# Tools CI runs from Docker images. They're listed here so that Dependabot
-# keeps them up to date.
+# Tools that CI and the k6 runner use from Docker images. They're listed here so
+# that Dependabot keeps them up to date.
 name: ratelimit-tools
 
 services:
@@ -59,6 +59,20 @@ services:
       - ../.trivyignore.yaml:/trivyignore.yaml:ro
       # Keeps the vulnerability database between scans in one run.
       - trivy-cache:/root/.cache
+    tmpfs:
+      - /tmp
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+
+  # Load tests. "go run ./k6" adds this to its copy of the stack.
+  k6:
+    image: grafana/k6:2.4.0@sha256:d41bb79cd8de5a7ad619b53570e3712633e8bff0937010a5c6c57a4747e7a276
+    environment:
+      K6_NO_USAGE_REPORT: "true"
+    volumes:
+      - ../k6:/scripts:ro
     tmpfs:
       - /tmp
     read_only: true

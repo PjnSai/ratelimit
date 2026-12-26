@@ -12,3 +12,6 @@
 *.yml text eol=lf
 *.conf text eol=lf
 Dockerfile text eol=lf
+
+# k6 reads these inside a Linux container.
+*.js text eol=lf
